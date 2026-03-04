@@ -1,0 +1,38 @@
+.recent-transactions {
+  background: white;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.no-transactions {
+  padding: 2rem;
+  text-align: center;
+  color: #999;
+}
+
+.transactions-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.transactions-table thead {
+  background: #f8f9fa;
+}
+
+.transactions-table th {
+  padding: 1rem;
+  text-align: left;
+  font-weight: 600;
+  color: #333;
+  border-bottom: 2px solid #e0e0e0;
+}
+
+.transactions-table td {
+  padding: 1rem;
+  border-bottom: 1px solid #f0f0f0;
+  color: #666;
+}
+
+.transactions-table tbody tr:hover {
+  background: #f8f9fa;
+}

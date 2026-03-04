@@ -1,0 +1,48 @@
+# IDE config files
+.idea/
+
+# Build output
+reactapp/build/
+springapp/target/
+
+# Node dependencies - React
+reactapp/node_modules/
+
+# Node dependencies - Spring
+springapp/node_modules/
+
+# Package lock files (optional - uncomment if you don't want to commit these)
+# reactapp/package-lock.json
+
+# Java binaries or build files
+springapp/bin/
+
+# IDE-specific files
+.vscode/
+*.iml
+*.ipr
+*.iws
+.project
+.classpath
+.settings/
+
+# OS-specific files
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+npm-debug.log*
+
+# Test results
+reactapp/test-results.json
+
+# Eclipse/STS metadata
+.metadata/
+
+# Documentation files (not needed in repo)
+*.md
+!README.md
+
+# Root index file
+index.html
