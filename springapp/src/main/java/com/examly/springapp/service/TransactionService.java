@@ -34,7 +34,7 @@ public class TransactionService {
 
     public String updateTransaction(Long id, Transaction transactionDetails) {
         if(transactionRepository.existsById(id)) {
-           // transactionDetails.setId(id);
+            transactionDetails.setId(id);
             transactionRepository.save(transactionDetails);
             return "Transaction updated successfully";
         }

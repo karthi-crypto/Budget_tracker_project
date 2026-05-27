@@ -25,6 +25,7 @@ public class Goal {
     private double targetAmount;
     private double currentAmount = 0.0;
     private LocalDate targetDate;
+    private LocalDate deadline; // alias used by frontend
     private Long userId;
     
     @Enumerated(EnumType.STRING)

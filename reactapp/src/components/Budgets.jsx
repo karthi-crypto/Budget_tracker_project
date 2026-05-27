@@ -1,268 +1,218 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useAuth, ROLES } from './AuthProvider';
 import { getBudgets, createBudget, updateBudget, deleteBudget, getCategories } from '../utils/api';
+import { FiPlus, FiEdit2, FiTrash2, FiAlertTriangle, FiCheckCircle } from 'react-icons/fi';
+
+const EMPTY_FORM = { budgetName: '', categoryId: '', amount: '', period: 'MONTHLY', startDate: new Date().toISOString().split('T')[0], endDate: '' };
 
 function Budgets() {
   const { user, hasPermission } = useAuth();
   const [budgets, setBudgets] = useState([]);
   const [categories, setCategories] = useState([]);
   const [showForm, setShowForm] = useState(false);
-  const [editingBudget, setEditingBudget] = useState(null);
-  const [form, setForm] = useState({
-    budgetName: '',
-    categoryId: '',
-    amount: '',
-    period: 'MONTHLY',
-    startDate: new Date().toISOString().split('T')[0],
-    endDate: ''
-  });
+  const [editing, setEditing] = useState(null);
+  const [form, setForm] = useState(EMPTY_FORM);
   const [loading, setLoading] = useState(true);
+  const [toast, setToast] = useState(null);
 
-  useEffect(() => {
-    loadData();
+  const showToast = (msg, type = 'success') => { setToast({ msg, type }); setTimeout(() => setToast(null), 3000); };
+
+  const loadData = useCallback(async () => {
+    try {
+      const [bRes, cRes] = await Promise.all([getBudgets(), getCategories()]);
+      setBudgets(bRes.data || []);
+      setCategories(cRes.data || []);
+    } catch (e) { console.error(e); }
+    finally { setLoading(false); }
   }, []);
 
-  const loadData = async () => {
-    try {
-      const [budgetRes, catRes] = await Promise.all([getBudgets(), getCategories()]);
-      setBudgets(budgetRes.data || []);
-      setCategories(catRes.data || []);
-    } catch (err) {
-      console.error('Failed to load data');
-    } finally {
-      setLoading(false);
-    }
+  useEffect(() => { loadData(); }, [loadData]);
+
+  const openAdd = () => { setEditing(null); setForm(EMPTY_FORM); setShowForm(true); };
+  const openEdit = (b) => {
+    setEditing(b);
+    setForm({ budgetName: b.budgetName, categoryId: b.categoryId || '', amount: b.amount || b.budgetAmount || '', period: b.period || 'MONTHLY', startDate: b.startDate || '', endDate: b.endDate || '' });
+    setShowForm(true);
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     try {
-      const budgetData = {
-        ...form,
-        categoryId: parseInt(form.categoryId),
-        amount: parseFloat(form.amount)
-      };
-      
-      if (editingBudget) {
-        await updateBudget(editingBudget.id, budgetData);
-      } else {
-        await createBudget(budgetData);
-      }
-      
-      setForm({
-        budgetName: '',
-        categoryId: '',
-        amount: '',
-        period: 'MONTHLY',
-        startDate: new Date().toISOString().split('T')[0],
-        endDate: ''
-      });
-      setShowForm(false);
-      setEditingBudget(null);
-      loadData();
-    } catch (err) {
-      console.error('Failed to save budget');
-      alert('Failed to save budget. Please try again.');
-    }
-  };
-
-  const handleEdit = (budget) => {
-    setEditingBudget(budget);
-    setForm({
-      budgetName: budget.budgetName,
-      categoryId: budget.categoryId,
-      amount: budget.amount,
-      period: budget.period,
-      startDate: budget.startDate,
-      endDate: budget.endDate
-    });
-    setShowForm(true);
+      const data = { ...form, categoryId: parseInt(form.categoryId), amount: parseFloat(form.amount), budgetAmount: parseFloat(form.amount) };
+      if (editing) { await updateBudget(editing.id, { ...data, id: editing.id }); showToast('Budget updated'); }
+      else { await createBudget(data); showToast('Budget created'); }
+      setShowForm(false); loadData();
+    } catch { showToast('Failed to save budget', 'error'); }
   };
 
   const handleDelete = async (id) => {
-    if (window.confirm('Are you sure you want to delete this budget?')) {
-      try {
-        await deleteBudget(id);
-        loadData();
-      } catch (err) {
-        console.error('Failed to delete budget');
-      }
-    }
+    if (!window.confirm('Delete this budget?')) return;
+    try { await deleteBudget(id); showToast('Budget deleted'); loadData(); }
+    catch { showToast('Failed to delete', 'error'); }
   };
 
-  const canManageBudgets = () => {
-    return hasPermission('manage_budgets') || user?.role === ROLES.PRIMARY_USER;
+  const canManage = () => hasPermission('edit_all') || user?.role === ROLES.PRIMARY_USER;
+  const getCatName = (id) => categories.find(c => c.id === id)?.categoryName || '—';
+  const fmt = (n) => `₹${Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
+
+  const getProgress = (b) => {
+    const spent = b.spent || b.spentAmount || 0;
+    const budget = b.amount || b.budgetAmount || 1;
+    return Math.min((spent / budget) * 100, 100);
   };
 
-  const getCategoryName = (categoryId) => {
-    const category = categories.find(c => c.id === categoryId);
-    return category ? category.categoryName : 'Unknown';
-  };
+  const totalBudget = budgets.reduce((s, b) => s + (b.amount || b.budgetAmount || 0), 0);
+  const totalSpent = budgets.reduce((s, b) => s + (b.spent || b.spentAmount || 0), 0);
+  const overBudget = budgets.filter(b => getProgress(b) >= 100).length;
 
-  const calculateProgress = (budget) => {
-    const spent = budget.spent || 0;
-    const percentage = (spent / budget.amount) * 100;
-    return Math.min(percentage, 100);
-  };
-
-  if (loading) {
-    return <div className="loading">Loading budgets...</div>;
-  }
+  if (loading) return <div className="loading-screen"><div className="spinner" /><span>Loading...</span></div>;
 
   return (
-    <div className="budgets-container" style={{ padding: '2rem', background: '#f5f5f5', minHeight: 'calc(100vh - 64px)' }}>
-      <div className="budgets-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem', maxWidth: '1200px', margin: '0 auto 2rem' }}>
-        <h1 style={{ fontSize: '2rem', color: '#333' }}>Budgets</h1>
-        {canManageBudgets() && (
-          <button 
-            onClick={() => setShowForm(true)}
-            style={{ padding: '0.75rem 2rem', background: '#1976d2', color: 'white', border: 'none', borderRadius: '5px', fontWeight: '600', cursor: 'pointer' }}
-          >
-            Add Budget
-          </button>
-        )}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+      {toast && <div className="toast-container"><div className={`toast toast-${toast.type}`}>{toast.msg}</div></div>}
+
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">Budgets</h1>
+          <p className="page-subtitle">Track spending against your monthly limits</p>
+        </div>
+        {canManage() && <button className="btn btn-primary" onClick={openAdd}><FiPlus size={16} /> Add Budget</button>}
       </div>
 
+      {/* Summary */}
+      <div className="stats-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
+        <div className="stat-card">
+          <div className="stat-icon" style={{ background: 'var(--blue-bg)', color: 'var(--blue)' }}><FiCheckCircle size={18} /></div>
+          <div className="stat-info">
+            <div className="stat-label">Total Budget</div>
+            <div className="stat-value" style={{ color: 'var(--blue)', fontSize: '1.3rem' }}>{fmt(totalBudget)}</div>
+          </div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-icon" style={{ background: 'var(--red-bg)', color: 'var(--red)' }}><FiAlertTriangle size={18} /></div>
+          <div className="stat-info">
+            <div className="stat-label">Total Spent</div>
+            <div className="stat-value" style={{ color: 'var(--red)', fontSize: '1.3rem' }}>{fmt(totalSpent)}</div>
+          </div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-icon" style={{ background: overBudget > 0 ? 'var(--red-bg)' : 'var(--green-bg)', color: overBudget > 0 ? 'var(--red)' : 'var(--green)' }}><FiAlertTriangle size={18} /></div>
+          <div className="stat-info">
+            <div className="stat-label">Over Budget</div>
+            <div className="stat-value" style={{ color: overBudget > 0 ? 'var(--red)' : 'var(--green)', fontSize: '1.3rem' }}>{overBudget}</div>
+          </div>
+        </div>
+      </div>
+
+      {/* Budget Cards */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '1.25rem' }}>
+        {budgets.map(b => {
+          const pct = getProgress(b);
+          const spent = b.spent || b.spentAmount || 0;
+          const budget = b.amount || b.budgetAmount || 0;
+          const remaining = budget - spent;
+          const color = pct >= 100 ? 'var(--red)' : pct >= 80 ? 'var(--yellow)' : 'var(--green)';
+          return (
+            <div key={b.id} className="card" style={{ borderLeft: `3px solid ${color}` }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1rem' }}>
+                <div>
+                  <h3 style={{ marginBottom: '0.3rem' }}>{b.budgetName}</h3>
+                  <span className="badge badge-accent">{getCatName(b.categoryId)}</span>
+                </div>
+                <span className="badge" style={{ background: 'var(--bg2)', color: 'var(--text2)' }}>{b.period || 'MONTHLY'}</span>
+              </div>
+
+              <div style={{ marginBottom: '0.75rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem', fontSize: '0.85rem' }}>
+                  <span style={{ color: 'var(--text2)' }}>Spent: <strong style={{ color }}>{fmt(spent)}</strong></span>
+                  <span style={{ color: 'var(--text2)' }}>Budget: <strong style={{ color: 'var(--text)' }}>{fmt(budget)}</strong></span>
+                </div>
+                <div className="progress-bar" style={{ height: 8 }}>
+                  <div className="progress-fill" style={{ width: `${pct}%`, background: color }} />
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '0.4rem', fontSize: '0.78rem', color: 'var(--text3)' }}>
+                  <span>{pct.toFixed(1)}% used</span>
+                  <span style={{ color: remaining >= 0 ? 'var(--green)' : 'var(--red)' }}>
+                    {remaining >= 0 ? `${fmt(remaining)} left` : `${fmt(Math.abs(remaining))} over`}
+                  </span>
+                </div>
+              </div>
+
+              {pct >= 90 && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.78rem', color: pct >= 100 ? 'var(--red)' : 'var(--yellow)', marginBottom: '0.75rem' }}>
+                  <FiAlertTriangle size={12} />
+                  {pct >= 100 ? 'Budget exceeded!' : 'Approaching budget limit'}
+                </div>
+              )}
+
+              {canManage() && (
+                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                  <button className="btn btn-secondary btn-sm" style={{ flex: 1 }} onClick={() => openEdit(b)}><FiEdit2 size={13} /> Edit</button>
+                  <button className="btn btn-danger btn-sm" style={{ flex: 1 }} onClick={() => handleDelete(b.id)}><FiTrash2 size={13} /> Delete</button>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {budgets.length === 0 && (
+        <div className="empty-state">
+          <h3>No budgets yet</h3>
+          <p>{canManage() ? 'Create your first budget to start tracking spending.' : 'No budgets available.'}</p>
+        </div>
+      )}
+
       {showForm && (
-        <div className="modal-overlay" style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 2000 }}>
-          <div className="modal" style={{ background: 'white', padding: '2.5rem', borderRadius: '10px', maxWidth: '500px', width: '100%', maxHeight: '90vh', overflowY: 'auto' }}>
-            <div className="modal-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
-              <h2>{editingBudget ? 'Edit Budget' : 'Add New Budget'}</h2>
-              <button onClick={() => { setShowForm(false); setEditingBudget(null); }} style={{ background: 'transparent', border: 'none', fontSize: '1.5rem', cursor: 'pointer' }}>×</button>
+        <div className="modal-overlay">
+          <div className="modal">
+            <div className="modal-header">
+              <h2>{editing ? 'Edit Budget' : 'Add Budget'}</h2>
+              <button className="modal-close" onClick={() => setShowForm(false)}>×</button>
             </div>
             <form onSubmit={handleSubmit}>
-              <div style={{ marginBottom: '1.5rem' }}>
-                <label style={{ display: 'block', fontWeight: '600', marginBottom: '0.5rem' }}>Budget Name</label>
-                <input
-                  type="text"
-                  value={form.budgetName}
-                  onChange={e => setForm({...form, budgetName: e.target.value})}
-                  required
-                  style={{ width: '100%', padding: '0.875rem', border: '1px solid #ddd', borderRadius: '5px' }}
-                />
+              <div className="form-group">
+                <label className="form-label">Budget Name</label>
+                <input className="form-input" value={form.budgetName} onChange={e => setForm(f => ({ ...f, budgetName: e.target.value }))} required placeholder="e.g. Food Budget" />
               </div>
-              <div style={{ marginBottom: '1.5rem' }}>
-                <label style={{ display: 'block', fontWeight: '600', marginBottom: '0.5rem' }}>Category</label>
-                <select
-                  value={form.categoryId}
-                  onChange={e => setForm({...form, categoryId: e.target.value})}
-                  required
-                  style={{ width: '100%', padding: '0.875rem', border: '1px solid #ddd', borderRadius: '5px' }}
-                >
-                  <option value="">Select Category</option>
-                  {categories.map(cat => (
-                    <option key={cat.id} value={cat.id}>{cat.categoryName}</option>
-                  ))}
-                </select>
+              <div className="form-row">
+                <div className="form-group">
+                  <label className="form-label">Category</label>
+                  <select className="form-select" value={form.categoryId} onChange={e => setForm(f => ({ ...f, categoryId: e.target.value }))} required>
+                    <option value="">Select category</option>
+                    {categories.map(c => <option key={c.id} value={c.id}>{c.categoryName}</option>)}
+                  </select>
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Amount (₹)</label>
+                  <input className="form-input" type="number" step="0.01" min="1" value={form.amount} onChange={e => setForm(f => ({ ...f, amount: e.target.value }))} required />
+                </div>
               </div>
-              <div style={{ marginBottom: '1.5rem' }}>
-                <label style={{ display: 'block', fontWeight: '600', marginBottom: '0.5rem' }}>Amount</label>
-                <input
-                  type="number"
-                  step="0.01"
-                  value={form.amount}
-                  onChange={e => setForm({...form, amount: e.target.value})}
-                  required
-                  style={{ width: '100%', padding: '0.875rem', border: '1px solid #ddd', borderRadius: '5px' }}
-                />
-              </div>
-              <div style={{ marginBottom: '1.5rem' }}>
-                <label style={{ display: 'block', fontWeight: '600', marginBottom: '0.5rem' }}>Period</label>
-                <select
-                  value={form.period}
-                  onChange={e => setForm({...form, period: e.target.value})}
-                  style={{ width: '100%', padding: '0.875rem', border: '1px solid #ddd', borderRadius: '5px' }}
-                >
+              <div className="form-group">
+                <label className="form-label">Period</label>
+                <select className="form-select" value={form.period} onChange={e => setForm(f => ({ ...f, period: e.target.value }))}>
                   <option value="DAILY">Daily</option>
                   <option value="WEEKLY">Weekly</option>
                   <option value="MONTHLY">Monthly</option>
                   <option value="YEARLY">Yearly</option>
                 </select>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1.5rem' }}>
-                <div>
-                  <label style={{ display: 'block', fontWeight: '600', marginBottom: '0.5rem' }}>Start Date</label>
-                  <input
-                    type="date"
-                    value={form.startDate}
-                    onChange={e => setForm({...form, startDate: e.target.value})}
-                    required
-                    style={{ width: '100%', padding: '0.875rem', border: '1px solid #ddd', borderRadius: '5px' }}
-                  />
+              <div className="form-row">
+                <div className="form-group">
+                  <label className="form-label">Start Date</label>
+                  <input className="form-input" type="date" value={form.startDate} onChange={e => setForm(f => ({ ...f, startDate: e.target.value }))} required />
                 </div>
-                <div>
-                  <label style={{ display: 'block', fontWeight: '600', marginBottom: '0.5rem' }}>End Date</label>
-                  <input
-                    type="date"
-                    value={form.endDate}
-                    onChange={e => setForm({...form, endDate: e.target.value})}
-                    style={{ width: '100%', padding: '0.875rem', border: '1px solid #ddd', borderRadius: '5px' }}
-                  />
+                <div className="form-group">
+                  <label className="form-label">End Date</label>
+                  <input className="form-input" type="date" value={form.endDate} onChange={e => setForm(f => ({ ...f, endDate: e.target.value }))} />
                 </div>
               </div>
-              <div style={{ display: 'flex', gap: '1rem' }}>
-                <button type="button" onClick={() => setShowForm(false)} style={{ flex: 1, padding: '1rem', background: 'transparent', border: '2px solid #ddd', borderRadius: '5px', fontWeight: '600', cursor: 'pointer' }}>Cancel</button>
-                <button type="submit" style={{ flex: 1, padding: '1rem', background: '#1976d2', color: 'white', border: 'none', borderRadius: '5px', fontWeight: '600', cursor: 'pointer' }}>
-                  {editingBudget ? 'Update' : 'Create'} Budget
-                </button>
+              <div style={{ display: 'flex', gap: '0.75rem' }}>
+                <button type="button" className="btn btn-secondary" style={{ flex: 1 }} onClick={() => setShowForm(false)}>Cancel</button>
+                <button type="submit" className="btn btn-primary" style={{ flex: 1 }}>{editing ? 'Update' : 'Create'} Budget</button>
               </div>
             </form>
           </div>
-        </div>
-      )}
-
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(350px, 1fr))', gap: '1.5rem', maxWidth: '1200px', margin: '0 auto' }}>
-        {budgets.map(budget => (
-          <div key={budget.id} style={{ background: 'white', padding: '2rem', borderRadius: '10px', boxShadow: '0 2px 10px rgba(0,0,0,0.1)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', marginBottom: '1rem' }}>
-              <div>
-                <h3 style={{ fontSize: '1.25rem', margin: '0 0 0.5rem 0' }}>{budget.budgetName}</h3>
-                <span style={{ display: 'inline-block', padding: '0.25rem 0.75rem', background: '#e3f2fd', color: '#1976d2', borderRadius: '20px', fontSize: '0.85rem' }}>
-                  {getCategoryName(budget.categoryId)}
-                </span>
-              </div>
-              <span style={{ padding: '0.25rem 0.75rem', background: '#f0f0f0', borderRadius: '20px', fontSize: '0.85rem' }}>
-                {budget.period}
-              </span>
-            </div>
-            
-            <div style={{ marginBottom: '1rem' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
-                <span style={{ color: '#666' }}>Spent: ${budget.spent || 0}</span>
-                <span style={{ fontWeight: '700' }}>Budget: ${budget.amount}</span>
-              </div>
-              <div style={{ width: '100%', height: '8px', background: '#e0e0e0', borderRadius: '10px', overflow: 'hidden' }}>
-                <div style={{ 
-                  width: `${calculateProgress(budget)}%`, 
-                  height: '100%', 
-                  background: calculateProgress(budget) > 90 ? '#f44336' : calculateProgress(budget) > 70 ? '#ff9800' : '#4caf50',
-                  transition: 'width 0.3s ease'
-                }}></div>
-              </div>
-              <div style={{ textAlign: 'right', marginTop: '0.25rem', fontSize: '0.85rem', color: '#666' }}>
-                {calculateProgress(budget).toFixed(1)}% used
-              </div>
-            </div>
-
-            <div style={{ fontSize: '0.85rem', color: '#666', marginBottom: '1rem' }}>
-              <div>Start: {new Date(budget.startDate).toLocaleDateString()}</div>
-              {budget.endDate && <div>End: {new Date(budget.endDate).toLocaleDateString()}</div>}
-            </div>
-
-            {canManageBudgets() && (
-              <div style={{ display: 'flex', gap: '0.5rem' }}>
-                <button onClick={() => handleEdit(budget)} style={{ flex: 1, padding: '0.5rem', background: '#1976d2', color: 'white', border: 'none', borderRadius: '5px', cursor: 'pointer' }}>Edit</button>
-                <button onClick={() => handleDelete(budget.id)} style={{ flex: 1, padding: '0.5rem', background: '#d32f2f', color: 'white', border: 'none', borderRadius: '5px', cursor: 'pointer' }}>Delete</button>
-              </div>
-            )}
-          </div>
-        ))}
-      </div>
-
-      {budgets.length === 0 && (
-        <div style={{ textAlign: 'center', padding: '4rem 2rem', color: '#666' }}>
-          <h2>No budgets found</h2>
-          <p>{canManageBudgets() ? 'Create your first budget to start tracking your spending!' : ''}</p>
         </div>
       )}
     </div>

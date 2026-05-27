@@ -19,8 +19,15 @@ public class Budget {
 
     private Long categoryId;
     private Long userId;
+
+    // Primary amount field used by frontend
+    private double amount;
+    // Legacy field kept for compatibility
     private double budgetAmount;
+    private double spent = 0.0;
     private double spentAmount = 0.0;
+
+    private String period = "MONTHLY";
     private LocalDate startDate;
     private LocalDate endDate;
     private String description;

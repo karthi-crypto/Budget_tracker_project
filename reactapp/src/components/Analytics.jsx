@@ -1,298 +1,256 @@
 import { useState, useEffect } from 'react';
-import { useAuth } from './AuthProvider';
 import { getTransactions, getCategories, getAccounts } from '../utils/api';
-import './Analytics.css';
+import {
+  BarChart, Bar, LineChart, Line, PieChart, Pie, Cell,
+  XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend
+} from 'recharts';
+import { FiTrendingUp, FiTrendingDown, FiDollarSign, FiActivity } from 'react-icons/fi';
+
+const COLORS = ['#6366f1', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#3b82f6', '#ec4899', '#14b8a6'];
 
 function Analytics() {
-  // eslint-disable-next-line no-unused-vars
-  const { user } = useAuth();
   const [transactions, setTransactions] = useState([]);
   const [categories, setCategories] = useState([]);
   const [accounts, setAccounts] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [timeRange, setTimeRange] = useState('month'); // week, month, year
+  const [timeRange, setTimeRange] = useState('month');
 
   useEffect(() => {
-    loadData();
+    Promise.all([getTransactions(), getCategories(), getAccounts()])
+      .then(([tRes, cRes, aRes]) => {
+        setTransactions(tRes.data || []);
+        setCategories(cRes.data || []);
+        setAccounts(aRes.data || []);
+      })
+      .catch(console.error)
+      .finally(() => setLoading(false));
   }, []);
 
-  const loadData = async () => {
-    try {
-      const [transRes, catRes, accRes] = await Promise.all([
-        getTransactions(),
-        getCategories(),
-        getAccounts()
-      ]);
-      setTransactions(transRes.data || []);
-      setCategories(catRes.data || []);
-      setAccounts(accRes.data || []);
-    } catch (err) {
-      console.error('Failed to load analytics data');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const getFilteredTransactions = () => {
+  const getFiltered = () => {
     const now = new Date();
-    let startDate = new Date();
-    
-    if (timeRange === 'week') {
-      startDate.setDate(now.getDate() - 7);
-    } else if (timeRange === 'month') {
-      startDate.setMonth(now.getMonth() - 1);
-    } else if (timeRange === 'year') {
-      startDate.setFullYear(now.getFullYear() - 1);
+    const start = new Date();
+    if (timeRange === 'week') start.setDate(now.getDate() - 7);
+    else if (timeRange === 'month') start.setMonth(now.getMonth() - 1);
+    else start.setFullYear(now.getFullYear() - 1);
+    return transactions.filter(t => new Date(t.transactionDate) >= start);
+  };
+
+  const filtered = getFiltered();
+  const income = filtered.filter(t => t.transactionType === 'INCOME').reduce((s, t) => s + t.amount, 0);
+  const expenses = filtered.filter(t => t.transactionType === 'EXPENSE').reduce((s, t) => s + t.amount, 0);
+  const savings = income - expenses;
+  const savingsRate = income > 0 ? (savings / income) * 100 : 0;
+
+  const getCatName = (id) => categories.find(c => c.id === id)?.categoryName || 'Other';
+
+  // Category pie data
+  const catMap = {};
+  filtered.filter(t => t.transactionType === 'EXPENSE').forEach(t => {
+    const name = getCatName(t.categoryId);
+    catMap[name] = (catMap[name] || 0) + t.amount;
+  });
+  const pieData = Object.entries(catMap).map(([name, value]) => ({ name, value: Math.round(value) }))
+    .sort((a, b) => b.value - a.value).slice(0, 8);
+
+  // Monthly trend
+  const monthMap = {};
+  const now = new Date();
+  for (let i = 5; i >= 0; i--) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const key = d.toLocaleDateString('en-IN', { month: 'short', year: '2-digit' });
+    monthMap[key] = { month: key, income: 0, expense: 0 };
+  }
+  transactions.forEach(t => {
+    const d = new Date(t.transactionDate);
+    const key = d.toLocaleDateString('en-IN', { month: 'short', year: '2-digit' });
+    if (monthMap[key]) {
+      if (t.transactionType === 'INCOME') monthMap[key].income += t.amount;
+      else if (t.transactionType === 'EXPENSE') monthMap[key].expense += t.amount;
     }
-    
-    return transactions.filter(t => new Date(t.transactionDate) >= startDate);
-  };
+  });
+  const trendData = Object.values(monthMap);
 
-  const calculateTotals = () => {
-    const filtered = getFilteredTransactions();
-    const income = filtered
-      .filter(t => t.transactionType === 'INCOME')
-      .reduce((sum, t) => sum + parseFloat(t.amount), 0);
-    const expenses = filtered
-      .filter(t => t.transactionType === 'EXPENSE')
-      .reduce((sum, t) => sum + parseFloat(t.amount), 0);
-    
-    return { income, expenses, balance: income - expenses };
-  };
-
-  const getCategoryBreakdown = () => {
-    const filtered = getFilteredTransactions();
-    const breakdown = {};
-    
-    filtered.forEach(t => {
-      const category = categories.find(c => c.id === t.categoryId);
-      const categoryName = category ? category.categoryName : 'Unknown';
-      
-      if (!breakdown[categoryName]) {
-        breakdown[categoryName] = { income: 0, expense: 0 };
-      }
-      
-      if (t.transactionType === 'INCOME') {
-        breakdown[categoryName].income += parseFloat(t.amount);
-      } else {
-        breakdown[categoryName].expense += parseFloat(t.amount);
-      }
-    });
-    
-    return breakdown;
-  };
-
-  const getTopCategories = () => {
-    const breakdown = getCategoryBreakdown();
-    return Object.entries(breakdown)
-      .map(([name, data]) => ({ name, total: data.expense }))
-      .sort((a, b) => b.total - a.total)
-      .slice(0, 5);
-  };
-
-  const getMonthlyTrend = () => {
-    const months = {};
-    transactions.forEach(t => {
-      const date = new Date(t.transactionDate);
-      const monthKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
-      
-      if (!months[monthKey]) {
-        months[monthKey] = { income: 0, expense: 0 };
-      }
-      
-      if (t.transactionType === 'INCOME') {
-        months[monthKey].income += parseFloat(t.amount);
-      } else {
-        months[monthKey].expense += parseFloat(t.amount);
-      }
-    });
-    
-    return Object.entries(months)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .slice(-6);
-  };
-
-  const totals = calculateTotals();
-  const categoryBreakdown = getCategoryBreakdown();
-  const topCategories = getTopCategories();
-  const monthlyTrend = getMonthlyTrend();
-
-  if (loading) {
-    return <div className="loading">Loading analytics...</div>;
+  // Weekly spending (last 7 days)
+  const weekData = [];
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(); d.setDate(d.getDate() - i);
+    const label = d.toLocaleDateString('en-IN', { weekday: 'short' });
+    const dayStr = d.toISOString().split('T')[0];
+    const amt = transactions.filter(t => t.transactionType === 'EXPENSE' && t.transactionDate === dayStr)
+      .reduce((s, t) => s + t.amount, 0);
+    weekData.push({ day: label, amount: Math.round(amt) });
   }
 
+  const fmt = (n) => `₹${Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
+
+  if (loading) return <div className="loading-screen"><div className="spinner" /><span>Loading analytics...</span></div>;
+
   return (
-    <div className="analytics-container" style={{ padding: '2rem', background: '#f5f5f5', minHeight: 'calc(100vh - 64px)' }}>
-      <div style={{ maxWidth: '1400px', margin: '0 auto' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
-          <h1 style={{ fontSize: '2rem', color: '#333' }}>Financial Analytics</h1>
-          <select 
-            value={timeRange} 
-            onChange={e => setTimeRange(e.target.value)}
-            style={{ padding: '0.75rem 1.5rem', border: '1px solid #ddd', borderRadius: '5px', fontSize: '1rem' }}
-          >
-            <option value="week">Last 7 Days</option>
-            <option value="month">Last Month</option>
-            <option value="year">Last Year</option>
-          </select>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">Analytics</h1>
+          <p className="page-subtitle">Deep insights into your financial patterns</p>
         </div>
+        <select className="filter-input" value={timeRange} onChange={e => setTimeRange(e.target.value)}>
+          <option value="week">Last 7 Days</option>
+          <option value="month">Last Month</option>
+          <option value="year">Last Year</option>
+        </select>
+      </div>
 
-        {/* Summary Cards */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '1.5rem', marginBottom: '2rem' }}>
-          <div style={{ background: 'white', padding: '2rem', borderRadius: '10px', boxShadow: '0 2px 10px rgba(0,0,0,0.1)' }}>
-            <div style={{ fontSize: '0.9rem', color: '#666', marginBottom: '0.5rem' }}>Total Income</div>
-            <div style={{ fontSize: '2rem', fontWeight: '700', color: '#4caf50' }}>${totals.income.toFixed(2)}</div>
-          </div>
-          <div style={{ background: 'white', padding: '2rem', borderRadius: '10px', boxShadow: '0 2px 10px rgba(0,0,0,0.1)' }}>
-            <div style={{ fontSize: '0.9rem', color: '#666', marginBottom: '0.5rem' }}>Total Expenses</div>
-            <div style={{ fontSize: '2rem', fontWeight: '700', color: '#f44336' }}>${totals.expenses.toFixed(2)}</div>
-          </div>
-          <div style={{ background: 'white', padding: '2rem', borderRadius: '10px', boxShadow: '0 2px 10px rgba(0,0,0,0.1)' }}>
-            <div style={{ fontSize: '0.9rem', color: '#666', marginBottom: '0.5rem' }}>Net Balance</div>
-            <div style={{ fontSize: '2rem', fontWeight: '700', color: totals.balance >= 0 ? '#4caf50' : '#f44336' }}>
-              ${Math.abs(totals.balance).toFixed(2)}
-            </div>
+      {/* Summary Stats */}
+      <div className="stats-grid">
+        <div className="stat-card">
+          <div className="stat-icon" style={{ background: 'var(--green-bg)', color: 'var(--green)' }}><FiTrendingUp size={20} /></div>
+          <div className="stat-info">
+            <div className="stat-label">Total Income</div>
+            <div className="stat-value" style={{ color: 'var(--green)', fontSize: '1.4rem' }}>{fmt(income)}</div>
           </div>
         </div>
-
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(400px, 1fr))', gap: '2rem' }}>
-          {/* Top Spending Categories */}
-          <div style={{ background: 'white', padding: '2rem', borderRadius: '10px', boxShadow: '0 2px 10px rgba(0,0,0,0.1)' }}>
-            <h2 style={{ fontSize: '1.5rem', marginBottom: '1.5rem' }}>Top Spending Categories</h2>
-            {topCategories.length === 0 ? (
-              <p style={{ color: '#666', textAlign: 'center', padding: '2rem' }}>No expense data available</p>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                {topCategories.map((cat, idx) => {
-                  const maxAmount = topCategories[0].total;
-                  const percentage = (cat.total / maxAmount) * 100;
-                  
-                  return (
-                    <div key={idx}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
-                        <span style={{ fontWeight: '600' }}>{cat.name}</span>
-                        <span style={{ color: '#666' }}>${cat.total.toFixed(2)}</span>
-                      </div>
-                      <div style={{ width: '100%', height: '8px', background: '#e0e0e0', borderRadius: '10px', overflow: 'hidden' }}>
-                        <div style={{ 
-                          width: `${percentage}%`, 
-                          height: '100%', 
-                          background: `hsl(${220 - idx * 30}, 70%, 50%)`,
-                          transition: 'width 0.3s ease'
-                        }}></div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+        <div className="stat-card">
+          <div className="stat-icon" style={{ background: 'var(--red-bg)', color: 'var(--red)' }}><FiTrendingDown size={20} /></div>
+          <div className="stat-info">
+            <div className="stat-label">Total Expenses</div>
+            <div className="stat-value" style={{ color: 'var(--red)', fontSize: '1.4rem' }}>{fmt(expenses)}</div>
           </div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-icon" style={{ background: savings >= 0 ? 'var(--blue-bg)' : 'var(--red-bg)', color: savings >= 0 ? 'var(--blue)' : 'var(--red)' }}><FiDollarSign size={20} /></div>
+          <div className="stat-info">
+            <div className="stat-label">Net Savings</div>
+            <div className="stat-value" style={{ color: savings >= 0 ? 'var(--blue)' : 'var(--red)', fontSize: '1.4rem' }}>{fmt(Math.abs(savings))}</div>
+          </div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-icon" style={{ background: 'var(--accent-glow)', color: 'var(--accent2)' }}><FiActivity size={20} /></div>
+          <div className="stat-info">
+            <div className="stat-label">Savings Rate</div>
+            <div className="stat-value" style={{ color: 'var(--accent2)', fontSize: '1.4rem' }}>{savingsRate.toFixed(1)}%</div>
+          </div>
+        </div>
+      </div>
 
-          {/* Category Breakdown */}
-          <div style={{ background: 'white', padding: '2rem', borderRadius: '10px', boxShadow: '0 2px 10px rgba(0,0,0,0.1)' }}>
-            <h2 style={{ fontSize: '1.5rem', marginBottom: '1.5rem' }}>Category Breakdown</h2>
-            {Object.keys(categoryBreakdown).length === 0 ? (
-              <p style={{ color: '#666', textAlign: 'center', padding: '2rem' }}>No transaction data available</p>
-            ) : (
-              <div style={{ maxHeight: '400px', overflowY: 'auto' }}>
-                {Object.entries(categoryBreakdown).map(([name, data], idx) => (
-                  <div key={idx} style={{ padding: '1rem', borderBottom: '1px solid #f0f0f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <div>
-                      <div style={{ fontWeight: '600', marginBottom: '0.25rem' }}>{name}</div>
-                      <div style={{ fontSize: '0.85rem', color: '#666' }}>
-                        {data.income > 0 && <span style={{ color: '#4caf50' }}>+${data.income.toFixed(2)} </span>}
-                        {data.expense > 0 && <span style={{ color: '#f44336' }}>-${data.expense.toFixed(2)}</span>}
-                      </div>
+      {/* Charts Row 1 */}
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem' }}>
+        <div className="card">
+          <h3 style={{ marginBottom: '1.5rem' }}>Monthly Income vs Expenses</h3>
+          <ResponsiveContainer width="100%" height={260}>
+            <BarChart data={trendData} margin={{ top: 5, right: 10, left: 0, bottom: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" />
+              <XAxis dataKey="month" tick={{ fontSize: 11 }} />
+              <YAxis tick={{ fontSize: 11 }} tickFormatter={v => `₹${(v/1000).toFixed(0)}k`} />
+              <Tooltip formatter={v => [`₹${Number(v).toLocaleString('en-IN')}`, '']} />
+              <Legend />
+              <Bar dataKey="income" name="Income" fill="#10b981" radius={[4, 4, 0, 0]} />
+              <Bar dataKey="expense" name="Expense" fill="#ef4444" radius={[4, 4, 0, 0]} />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+
+        <div className="card">
+          <h3 style={{ marginBottom: '1.5rem' }}>Spending by Category</h3>
+          {pieData.length === 0 ? (
+            <div className="empty-state" style={{ minHeight: 200 }}><p>No expense data</p></div>
+          ) : (
+            <ResponsiveContainer width="100%" height={260}>
+              <PieChart>
+                <Pie data={pieData} cx="50%" cy="50%" outerRadius={90} innerRadius={50}
+                  paddingAngle={3} dataKey="value">
+                  {pieData.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
+                </Pie>
+                <Tooltip formatter={v => [`₹${Number(v).toLocaleString('en-IN')}`, '']} />
+                <Legend iconType="circle" iconSize={8} />
+              </PieChart>
+            </ResponsiveContainer>
+          )}
+        </div>
+      </div>
+
+      {/* Charts Row 2 */}
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem' }}>
+        <div className="card">
+          <h3 style={{ marginBottom: '1.5rem' }}>Daily Spending (Last 7 Days)</h3>
+          <ResponsiveContainer width="100%" height={220}>
+            <LineChart data={weekData} margin={{ top: 5, right: 10, left: 0, bottom: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" />
+              <XAxis dataKey="day" tick={{ fontSize: 11 }} />
+              <YAxis tick={{ fontSize: 11 }} tickFormatter={v => `₹${(v/1000).toFixed(0)}k`} />
+              <Tooltip formatter={v => [`₹${Number(v).toLocaleString('en-IN')}`, 'Spent']} />
+              <Line type="monotone" dataKey="amount" stroke="#6366f1" strokeWidth={2.5}
+                dot={{ fill: '#6366f1', r: 4 }} activeDot={{ r: 6 }} />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+
+        <div className="card">
+          <h3 style={{ marginBottom: '1.25rem' }}>Account Balances</h3>
+          {accounts.length === 0 ? (
+            <div className="empty-state" style={{ minHeight: 150 }}><p>No accounts</p></div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.875rem' }}>
+              {accounts.map((acc, i) => {
+                const maxBal = Math.max(...accounts.map(a => Math.abs(a.balance)));
+                const pct = maxBal > 0 ? (Math.abs(acc.balance) / maxBal) * 100 : 0;
+                return (
+                  <div key={acc.id}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.4rem' }}>
+                      <span style={{ fontSize: '0.85rem', fontWeight: 500 }}>{acc.accountName}</span>
+                      <span style={{ fontSize: '0.85rem', fontWeight: 600, color: acc.balance >= 0 ? 'var(--green)' : 'var(--red)' }}>
+                        {fmt(acc.balance)}
+                      </span>
                     </div>
-                    <div style={{ fontSize: '1.25rem', fontWeight: '700' }}>
-                      ${(data.income + data.expense).toFixed(2)}
+                    <div className="progress-bar">
+                      <div className="progress-fill" style={{ width: `${pct}%`, background: COLORS[i % COLORS.length] }} />
                     </div>
                   </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Monthly Trend */}
-          <div style={{ background: 'white', padding: '2rem', borderRadius: '10px', boxShadow: '0 2px 10px rgba(0,0,0,0.1)', gridColumn: 'span 2' }}>
-            <h2 style={{ fontSize: '1.5rem', marginBottom: '1.5rem' }}>Monthly Trend (Last 6 Months)</h2>
-            {monthlyTrend.length === 0 ? (
-              <p style={{ color: '#666', textAlign: 'center', padding: '2rem' }}>No historical data available</p>
-            ) : (
-              <div style={{ display: 'flex', gap: '2rem', alignItems: 'flex-end', height: '300px', padding: '1rem' }}>
-                {monthlyTrend.map(([month, data], idx) => {
-                  const maxValue = Math.max(...monthlyTrend.map(([, d]) => Math.max(d.income, d.expense)));
-                  const incomeHeight = (data.income / maxValue) * 100;
-                  const expenseHeight = (data.expense / maxValue) * 100;
-                  
-                  return (
-                    <div key={idx} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.5rem' }}>
-                      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'flex-end', height: '250px', width: '100%' }}>
-                        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', alignItems: 'center' }}>
-                          <div style={{ fontSize: '0.75rem', color: '#4caf50', marginBottom: '0.25rem' }}>
-                            ${data.income.toFixed(0)}
-                          </div>
-                          <div style={{ 
-                            width: '100%', 
-                            height: `${incomeHeight}%`, 
-                            background: '#4caf50', 
-                            borderRadius: '5px 5px 0 0',
-                            minHeight: data.income > 0 ? '20px' : '0'
-                          }}></div>
-                        </div>
-                        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', alignItems: 'center' }}>
-                          <div style={{ fontSize: '0.75rem', color: '#f44336', marginBottom: '0.25rem' }}>
-                            ${data.expense.toFixed(0)}
-                          </div>
-                          <div style={{ 
-                            width: '100%', 
-                            height: `${expenseHeight}%`, 
-                            background: '#f44336', 
-                            borderRadius: '5px 5px 0 0',
-                            minHeight: data.expense > 0 ? '20px' : '0'
-                          }}></div>
-                        </div>
-                      </div>
-                      <div style={{ fontSize: '0.85rem', color: '#666', textAlign: 'center' }}>
-                        {new Date(month + '-01').toLocaleDateString('en-US', { month: 'short' })}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-            <div style={{ display: 'flex', justifyContent: 'center', gap: '2rem', marginTop: '1rem' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <div style={{ width: '20px', height: '20px', background: '#4caf50', borderRadius: '3px' }}></div>
-                <span>Income</span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <div style={{ width: '20px', height: '20px', background: '#f44336', borderRadius: '3px' }}></div>
-                <span>Expenses</span>
-              </div>
+                );
+              })}
             </div>
-          </div>
-
-          {/* Account Summary */}
-          <div style={{ background: 'white', padding: '2rem', borderRadius: '10px', boxShadow: '0 2px 10px rgba(0,0,0,0.1)', gridColumn: 'span 2' }}>
-            <h2 style={{ fontSize: '1.5rem', marginBottom: '1.5rem' }}>Account Summary</h2>
-            {accounts.length === 0 ? (
-              <p style={{ color: '#666', textAlign: 'center', padding: '2rem' }}>No accounts found</p>
-            ) : (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: '1rem' }}>
-                {accounts.map(account => (
-                  <div key={account.id} style={{ padding: '1.5rem', background: '#f8f9fa', borderRadius: '8px' }}>
-                    <div style={{ fontSize: '0.85rem', color: '#666', marginBottom: '0.5rem' }}>{account.accountName}</div>
-                    <div style={{ fontSize: '1.5rem', fontWeight: '700', color: '#333' }}>
-                      {account.currency} {parseFloat(account.balance).toFixed(2)}
-                    </div>
-                    <div style={{ fontSize: '0.75rem', color: '#999', marginTop: '0.25rem' }}>{account.accountType}</div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+          )}
         </div>
+      </div>
+
+      {/* Top Categories Table */}
+      <div className="card">
+        <h3 style={{ marginBottom: '1.25rem' }}>Category Breakdown</h3>
+        {pieData.length === 0 ? (
+          <div className="empty-state"><p>No expense data for selected period</p></div>
+        ) : (
+          <div className="table-container">
+            <table>
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Category</th>
+                  <th>Amount Spent</th>
+                  <th>% of Total</th>
+                  <th>Distribution</th>
+                </tr>
+              </thead>
+              <tbody>
+                {pieData.map((cat, i) => (
+                  <tr key={i}>
+                    <td style={{ color: 'var(--text3)' }}>{i + 1}</td>
+                    <td>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                        <div style={{ width: 10, height: 10, borderRadius: '50%', background: COLORS[i % COLORS.length], flexShrink: 0 }} />
+                        {cat.name}
+                      </div>
+                    </td>
+                    <td style={{ fontWeight: 600 }}>{fmt(cat.value)}</td>
+                    <td style={{ color: 'var(--text2)' }}>{expenses > 0 ? ((cat.value / expenses) * 100).toFixed(1) : 0}%</td>
+                    <td style={{ width: 150 }}>
+                      <div className="progress-bar">
+                        <div className="progress-fill" style={{ width: `${expenses > 0 ? (cat.value / expenses) * 100 : 0}%`, background: COLORS[i % COLORS.length] }} />
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   );
